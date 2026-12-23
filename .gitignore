@@ -1,0 +1,18 @@
+# Build output (script/build_and_run.sh writes here)
+build/
+DerivedData/
+
+# Xcode per-user state
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+
+# macOS
+.DS_Store
+
+# Release artifacts and signing material must never be committed
+*.zip
+*.p12
+*.pem
+graphify-out/
+.serena/

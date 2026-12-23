@@ -1,0 +1,12 @@
+// Fontwell version and update settings.
+
+// User-visible version (CFBundleShortVersionString). Set for each release.
+MARKETING_VERSION = 3.1.1
+// Build number (CFBundleVersion). Release builds get theirs from Macloving.
+CURRENT_PROJECT_VERSION = 1
+
+// Sparkle update feed (Macloving's feed for the slug in macloving.json) and the EdDSA public key.
+// The private key lives only in the login keychain (generate_keys --account fontwell).
+// `//` starts a comment in xcconfig files, so URLs are written as https:/$()/host/path.
+FONTWELL_FEED_URL = https:/$()/macloving.app/api/v1/apps/fontwell/appcast.xml
+FONTWELL_SPARKLE_PUBLIC_KEY = ezTWolwG2DxvuUR+iIw+pga6sGi6fRlK73dLtF1vYds=

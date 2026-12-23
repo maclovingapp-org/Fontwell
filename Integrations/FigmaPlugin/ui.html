@@ -1,0 +1,70 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 12px/1.4 -apple-system, BlinkMacSystemFont, sans-serif; margin: 0; padding: 14px; color: var(--figma-color-text, #222); background: var(--figma-color-bg, #fff); }
+  h1 { font-size: 13px; margin: 0 0 4px; }
+  p { margin: 0 0 10px; color: var(--figma-color-text-secondary, #666); }
+  ul { list-style: none; padding: 0; margin: 0 0 12px; max-height: 230px; overflow: auto; border: 1px solid var(--figma-color-border, #ddd); border-radius: 6px; }
+  li { padding: 6px 8px; border-bottom: 1px solid var(--figma-color-border, #eee); display: flex; justify-content: space-between; }
+  li:last-child { border-bottom: 0; }
+  .count { color: var(--figma-color-text-tertiary, #999); }
+  button { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--figma-color-border, #ccc); background: transparent; color: inherit; }
+  button.primary { background: #5a45e8; border-color: #5a45e8; color: white; }
+  .row { display: flex; gap: 8px; justify-content: flex-end; }
+  code { word-break: break-all; font-size: 10px; display: block; margin-top: 8px; color: var(--figma-color-text-tertiary, #999); }
+</style>
+</head>
+<body>
+  <h1>Fontwell Connector</h1>
+  <p id="status">Scanning this file…</p>
+  <ul id="list" hidden></ul>
+  <div class="row">
+    <button id="rescan">Check Again</button>
+    <button id="send" class="primary" disabled>Open in Fontwell</button>
+  </div>
+  <p id="hint" hidden>If Fontwell doesn't open, make sure it's installed and running, then click again. You can also copy this link into your browser:</p>
+  <code id="link" hidden></code>
+<script>
+  let link = null;
+  const status = document.getElementById("status");
+  const list = document.getElementById("list");
+  const send = document.getElementById("send");
+  onmessage = (event) => {
+    const message = event.data.pluginMessage;
+    if (!message) return;
+    if (message.type === "scanning") { status.textContent = "Scanning this file…"; list.hidden = true; send.disabled = true; }
+    if (message.type === "error") { status.textContent = "Couldn't scan: " + message.message; }
+    if (message.type === "result") {
+      link = message.link;
+      list.innerHTML = "";
+      if (!message.fonts.length) {
+        status.textContent = "No missing fonts in “" + message.document + "”.";
+        list.hidden = true; send.disabled = true;
+      } else {
+        status.textContent = message.fonts.length + " missing font style" + (message.fonts.length === 1 ? "" : "s") + ". Fontwell activates exact matches you confirm.";
+        for (const font of message.fonts) {
+          const li = document.createElement("li");
+          li.textContent = font.family + " " + font.style;
+          const count = document.createElement("span");
+          count.className = "count";
+          count.textContent = font.count + "×";
+          li.appendChild(count);
+          list.appendChild(li);
+        }
+        list.hidden = false; send.disabled = false;
+        document.getElementById("link").textContent = link;
+      }
+    }
+  };
+  document.getElementById("rescan").onclick = () => parent.postMessage({ pluginMessage: { type: "rescan" } }, "*");
+  send.onclick = () => {
+    parent.postMessage({ pluginMessage: { type: "open", link } }, "*");
+    document.getElementById("hint").hidden = false;
+    document.getElementById("link").hidden = false;
+  };
+</script>
+</body>
+</html>

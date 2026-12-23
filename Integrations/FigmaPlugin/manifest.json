@@ -1,0 +1,17 @@
+{
+  "name": "Fontwell Connector",
+  "id": "fontwell-connector-local",
+  "api": "1.0.0",
+  "main": "code.js",
+  "ui": "ui.html",
+  "editorType": ["figma"],
+  "documentAccess": "dynamic-page",
+  "networkAccess": {
+    "allowedDomains": ["none"],
+    "reasoning": "The connector never uses the network. It hands missing font names to the Fontwell app on this Mac through a fontwell:// link."
+  },
+  "menu": [
+    { "name": "Find Missing Fonts…", "command": "scan" },
+    { "name": "Check Again", "command": "scan" }
+  ]
+}

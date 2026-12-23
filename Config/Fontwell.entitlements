@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Fontwell is distributed outside the Mac App Store without App Sandbox (see README "Sandboxing").
+	     Hardened Runtime is enabled for Release builds; the only runtime exception is Apple Events,
+	     which is needed to talk to the design apps the user explicitly enables. -->
+	<key>com.apple.security.automation.apple-events</key>
+	<true/>
+</dict>
+</plist>
