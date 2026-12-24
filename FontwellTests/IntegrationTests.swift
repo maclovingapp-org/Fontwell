@@ -391,6 +391,55 @@ struct PerformanceTests {
         #expect(filtered < .seconds(queryLimit))
     }
 
+    /// Tag filters, set sorting and "Activate entire family" on a large, well-organized catalog.
+    @Test @MainActor func organizedCatalog() async throws {
+        let faces = Fixtures.syntheticCatalog(count: 10_000)
+        var organization = OrganizationSnapshot()
+        let top = Tag(name: "Top")
+        let children = (0..<150).map { Tag(name: "Child \($0)", parentID: top.id) }
+        organization.tags = Dictionary(uniqueKeysWithValues: ([top] + children).map { ($0.id, $0) })
+        for (index, face) in faces.enumerated() where index % 3 == 0 { organization.tagAssignments[face.metadataKey] = [children[index % 150].id] }
+        let library = UUID()
+        for number in 0..<60 {
+            let members = (0..<200).map { FaceReference(face: faces[(number * 137 + $0 * 7) % faces.count]) }
+            let set = FontSet(libraryID: library, name: "Set \(number)", parentID: nil, sortIndex: number, members: members)
+            organization.sets[set.id] = set
+        }
+        let context = QueryContext(catalog: CatalogSnapshot(version: 1, faces: faces, issueFiles: []), organization: organization, activation: ActivationSnapshot())
+        let clock = ContinuousClock()
+        var byTag = BrowserQuery()
+        byTag.filters.tagIDs = [top.id]
+        var tagged = QueryResult.empty
+        let tagTime = try clock.measure { tagged = try QueryEngine.run(byTag, in: context) }
+        #expect(tagged.faceCount == 3_334)
+        var bySets = BrowserQuery()
+        bySets.sort = SortDescriptor(key: .sets, ascending: true)
+        var sorted = QueryResult.empty
+        let setTime = try clock.measure { sorted = try QueryEngine.run(bySets, in: context) }
+        let counts = sorted.families.map { family in
+            let names = Set(family.faceIDs.compactMap { context.catalog.face($0)?.postScriptName })
+            return organization.sets.values.filter { $0.members.contains { names.contains($0.postScriptName) } }.count
+        }
+        #expect(counts == counts.sorted(by: >))
+
+        let directory = try Fixtures.temporaryDirectory("family-members")
+        defer { Fixtures.remove(directory) }
+        let store = CatalogStore(database: try CatalogDatabase(url: directory.appendingPathComponent("db.sqlite")))
+        var delta = IndexDelta()
+        for face in faces {
+            delta.files.append(FontFile(id: face.fileID, url: face.fileURL, location: face.location, format: face.format, size: 1, modified: Date(), sha256: nil, faceCount: 1, issue: nil))
+            delta.faces[face.fileID] = [face]
+        }
+        store.apply(delta)
+        var members: [FontFace] = []
+        let familyTime = clock.measure { members = store.familyMembers(of: (0..<400).map { faces[$0 * 8] }) }
+        #expect(members.count == 3_200)
+        print("[perf] organized 10000 faces: tag filter \(tagTime), sort by sets \(setTime), 400 families \(familyTime)")
+        #expect(tagTime < .seconds(1.5))
+        #expect(setTime < .seconds(1.5))
+        #expect(familyTime < .seconds(1))
+    }
+
     @Test func tenThousandFaces() throws { try measure(10_000, snapshotLimit: 3, queryLimit: 1.5) }
     @Test func fiftyThousandFaces() throws { try measure(50_000, snapshotLimit: 12, queryLimit: 6) }
 }

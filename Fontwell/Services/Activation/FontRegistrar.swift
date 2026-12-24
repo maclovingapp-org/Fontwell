@@ -25,20 +25,23 @@ enum RegistrationResult: Sendable, Equatable {
 /// the current login session and disappear at logout. Fontwell never uses persistent scope, so
 /// it never writes to the user's permanent font registry.
 struct CoreTextRegistrar: FontRegistrar {
+    /// Tests use `.process`, which no other app can see.
+    var scope: CTFontManagerScope = .session
+
     func register(_ url: URL) -> RegistrationResult {
         var error: Unmanaged<CFError>?
-        if CTFontManagerRegisterFontsForURL(url as CFURL, .session, &error) { return .success }
+        if CTFontManagerRegisterFontsForURL(url as CFURL, scope, &error) { return .success }
         return Self.map(error?.takeRetainedValue())
     }
 
     func unregister(_ url: URL) -> RegistrationResult {
         var error: Unmanaged<CFError>?
-        if CTFontManagerUnregisterFontsForURL(url as CFURL, .session, &error) { return .success }
+        if CTFontManagerUnregisterFontsForURL(url as CFURL, scope, &error) { return .success }
         return Self.map(error?.takeRetainedValue())
     }
 
     func isRegistered(_ url: URL) -> Bool {
-        CTFontManagerGetScopeForURL(url as CFURL) == .session
+        CTFontManagerGetScopeForURL(url as CFURL) == scope
     }
 
     func activeURL(forPostScriptName name: String) -> URL? {

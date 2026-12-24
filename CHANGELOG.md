@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.1.2 — 2026-12-24
+
+- Important fix: renaming, moving or reordering a tag could remove it from all of its fonts after the next launch. Please update.
+- Importing a font into a library keeps its tags.
+- A full disk or a permission problem no longer sets your whole catalog aside.
+- Items in a shared library can't point to files outside it.
+- Filtering by tag and sorting are much faster with thousands of fonts.
+
 ## 3.1.1 — 2026-12-21
 
 - Searching Google Fonts or Icon Fonts now shows the right number of matches.

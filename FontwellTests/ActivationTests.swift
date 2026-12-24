@@ -144,19 +144,20 @@ struct ActivationTests {
     }
 
     /// Real Core Text registration with a disposable, uniquely named copy of a font. The test
-    /// only ever unregisters the file it registered.
-    @Test func realCoreTextSessionActivationRoundTrip() async throws {
+    /// only ever unregisters the file it registered, and registers it for this process only, so
+    /// no other app on the Mac sees it.
+    @Test func realCoreTextActivationRoundTrip() async throws {
         let directory = try Fixtures.temporaryDirectory("coretext")
         defer { Fixtures.remove(directory) }
         let family = Fixtures.uniqueFamily("Live")
         let url = try Fixtures.makeFont(family: family, in: directory)
         let ps = Fixtures.postScriptName(family: family)
-        let service = FontActivationService(journalURL: directory.appendingPathComponent("journal.json"))
+        let service = FontActivationService(journalURL: directory.appendingPathComponent("journal.json"), registrar: CoreTextRegistrar(scope: .process))
         let target = ActivationTarget(path: url.path, postScriptNames: [ps], displayName: family, format: .trueType, location: .folder(UUID()))
 
         #expect(!CoreTextRegistrar().availablePostScriptNames().contains(ps))
         #expect(await service.activate([target], owner: .temporary).first?.status == .activated)
-        #expect(CTFontManagerGetScopeForURL(url as CFURL) == .session)
+        #expect(CTFontManagerGetScopeForURL(url as CFURL) == .process)
         #expect(CoreTextRegistrar().availablePostScriptNames().contains(ps))
         #expect(CoreTextRegistrar().activeURL(forPostScriptName: ps)?.standardizedFileURL.path == url.standardizedFileURL.path)
         let snapshot = await service.snapshot()
@@ -175,7 +176,7 @@ struct ActivationTests {
         let first = try Fixtures.makeFont(family: family, in: directory, fileName: "first.ttf")
         let second = try Fixtures.makeFont(family: family, in: directory, fileName: "second.ttf", base: Fixtures.baseFonts[1])
         let ps = Fixtures.postScriptName(family: family)
-        let service = FontActivationService(journalURL: directory.appendingPathComponent("journal.json"))
+        let service = FontActivationService(journalURL: directory.appendingPathComponent("journal.json"), registrar: CoreTextRegistrar(scope: .process))
         let a = ActivationTarget(path: first.path, postScriptNames: [ps], displayName: "first", format: .trueType, location: .folder(UUID()))
         let b = ActivationTarget(path: second.path, postScriptNames: [ps], displayName: "second", format: .trueType, location: .folder(UUID()))
         #expect(await service.activate([a], owner: .manual).first?.status == .activated)

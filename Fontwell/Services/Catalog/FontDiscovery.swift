@@ -98,7 +98,7 @@ enum FontDiscovery {
     /// Discovers installed system fonts plus fonts registered by other apps from arbitrary
     /// locations. Paths inside `excludedPrefixes` (Fontwell's own libraries/folders/caches) are
     /// left to their owning source.
-    static func discoverInstalled(excludedPrefixes: [String], isCancelled: () -> Bool = { false }) -> [DiscoveredFile] {
+    static func discoverInstalled(excludedPrefixes: [String], available: [URL] = availableFontURLs(), isCancelled: () -> Bool = { false }) -> [DiscoveredFile] {
         var files: [DiscoveredFile] = []
         var seen = Set<String>()
         for (root, location) in systemRoots() where FileManager.default.fileExists(atPath: root.path) {
@@ -106,9 +106,11 @@ enum FontDiscovery {
                 files.append(file)
             }
         }
-        for url in availableFontURLs() {
+        // Resolved once, and compared with a trailing slash so "Fonts" doesn't also cover "Fonts Old".
+        let excludedRoots = excludedPrefixes.map { URL(fileURLWithPath: $0).canonicalFileURL.path + "/" }
+        for url in available {
             let path = url.canonicalFileURL.path
-            guard !seen.contains(path), !excludedPrefixes.contains(where: { path.hasPrefix(URL(fileURLWithPath: $0).canonicalFileURL.path) }) else { continue }
+            guard !seen.contains(path), !excludedRoots.contains(where: { path.hasPrefix($0) }) else { continue }
             let location = location(forSystemPath: path)
             // Adobe fonts are handled by the Adobe source.
             guard location != .adobe else { continue }

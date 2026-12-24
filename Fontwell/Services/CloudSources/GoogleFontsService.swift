@@ -134,7 +134,7 @@ actor GoogleFontsService {
     func previewFont(for family: String, native: PreviewScript? = nil) async throws -> URL {
         let destination = previewFileURL(for: family, native: native)
         if FileManager.default.fileExists(atPath: destination.path) { return destination }
-        if let existing = previewTasks[family] { return try await existing.value }
+        if let existing = previewTasks[destination.path] { return try await existing.value }
         let client = self.client
         let characters = Self.previewCharacters + (native?.sample.characters ?? "")
         let task = Task<URL, Error> {
@@ -149,8 +149,8 @@ actor GoogleFontsService {
             try fontData.write(to: destination, options: .atomic)
             return destination
         }
-        previewTasks[family] = task
-        defer { previewTasks[family] = nil }
+        previewTasks[destination.path] = task
+        defer { previewTasks[destination.path] = nil }
         return try await task.value
     }
 

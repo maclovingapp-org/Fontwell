@@ -135,9 +135,15 @@ final class CatalogStore {
 
     func faces(forFile fileID: UUID) -> [FontFace] { (facesByFile[fileID] ?? []).compactMap { faces[$0] } }
 
-    /// All faces of the same family that live in the same location as `face` (used by
-    /// "Activate entire family").
-    func familyMembers(of face: FontFace) -> [FontFace] {
-        faces.values.filter { $0.familyKey == face.familyKey && $0.location == face.location }
+    private struct FamilyInLocation: Hashable {
+        var family: String
+        var location: FontLocation
+    }
+
+    /// All faces that share a family and location with one of `selected` (used by "Activate entire
+    /// family"). One pass over the catalog, however many faces are selected.
+    func familyMembers(of selected: [FontFace]) -> [FontFace] {
+        let wanted = Set(selected.map { FamilyInLocation(family: $0.familyKey, location: $0.location) })
+        return faces.values.filter { wanted.contains(FamilyInLocation(family: $0.familyKey, location: $0.location)) }
     }
 }

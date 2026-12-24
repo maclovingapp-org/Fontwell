@@ -238,7 +238,7 @@ final class LibraryStore {
         await model.catalog.index(discovered, scope: .locations([FontLocation.library(id).storageKey]), jobs: model.jobs, title: String(localized: "Indexing “\(library.manifest.name)”"))
         for record in library.fonts {
             for face in record.faces {
-                model.organization.applyLibraryTags(record.tags, to: FaceKey(postScriptName: face.postScriptName, fingerprint: record.sha256))
+                model.organization.applyLibraryTags(record.tags, to: FaceKey(postScriptName: face.postScriptName, fingerprint: record.sha256), keepingLocal: library.isReadOnly)
             }
         }
         updateSummary(id)
@@ -339,8 +339,14 @@ final class LibraryStore {
         markOwnWrite(libraryID)
         let service = self.service
         let jobs = model.jobs
-        task = Task {
-            try await service.importFiles(planned, into: libraryID, options: options) { completed, total in
+        var existingTags: [String: [String]] = [:]
+        for item in planned where item.disposition.isAccepted {
+            guard let hash = item.candidate.sha256 else { continue }
+            let tags = item.candidate.faces.flatMap { model.organization.tagPaths(for: FaceKey(postScriptName: $0.postScriptName, fingerprint: hash)) }
+            if !tags.isEmpty { existingTags[hash] = tags }
+        }
+        task = Task { [existingTags] in
+            try await service.importFiles(planned, into: libraryID, options: options, existingTags: existingTags) { completed, total in
                 Task { @MainActor in jobs.update(jobID, completed: completed, total: total) }
             }
         }

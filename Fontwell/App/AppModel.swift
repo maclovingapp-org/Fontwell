@@ -51,16 +51,7 @@ final class AppModel {
     init(paths: AppPaths = .resolve()) {
         self.paths = paths
         paths.ensureDirectories()
-        let database: CatalogDatabase
-        do {
-            database = try CatalogDatabase(url: paths.catalogDatabase)
-        } catch {
-            // The index is disposable: move the damaged file aside and start fresh.
-            Log.persistence.error("Catalog database unavailable, recreating: \(error.localizedDescription, privacy: .public)")
-            let damaged = paths.catalogDatabase.appendingPathExtension("damaged-\(Int(Date().timeIntervalSince1970))")
-            try? FileManager.default.moveItem(at: paths.catalogDatabase, to: damaged)
-            database = (try? CatalogDatabase(url: paths.catalogDatabase)) ?? (try! CatalogDatabase(url: FileManager.default.temporaryDirectory.appendingPathComponent("fontwell-\(UUID().uuidString).sqlite")))
-        }
+        let (database, databaseProblem) = CatalogDatabase.open(at: paths.catalogDatabase)
         self.database = database
         catalog = CatalogStore(database: database)
         organization = OrganizationStore(database: database)
@@ -77,6 +68,13 @@ final class AppModel {
         integrations.model = self
         organization.onLibraryTagChange = { [weak self] key, paths in
             self?.libraries.syncTags(for: key, paths: paths)
+        }
+        switch databaseProblem {
+        case .replacedDamaged(let copy):
+            jobs.report(ActionableIssue(severity: .warning, title: String(localized: "The catalog was damaged"), detail: String(localized: "Fontwell couldn't read its catalog, so it started a new one. Tags, favorites and App Sets saved in it are not shown."), whatFontwellDid: String(localized: "Kept the damaged file as \(copy.lastPathComponent).")))
+        case .temporary(let reason):
+            jobs.report(ActionableIssue(severity: .error, title: String(localized: "The catalog couldn't be opened"), detail: String(localized: "Changes to tags, favorites and App Sets won't be saved until Fontwell can open it again.") + " " + reason, whatFontwellDid: String(localized: "Left the catalog file as it is."), nextAction: String(localized: "Check that your disk has free space, then quit and reopen Fontwell.")))
+        case nil: break
         }
     }
 

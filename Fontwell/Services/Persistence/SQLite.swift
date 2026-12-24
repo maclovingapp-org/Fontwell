@@ -6,6 +6,8 @@ struct SQLiteError: Error, CustomStringConvertible {
     var code: Int32
     var message: String
     var description: String { "SQLite error \(code): \(message)" }
+    /// SQLITE_CORRUPT or SQLITE_NOTADB (extended codes keep the primary code in the low byte).
+    var isDamage: Bool { [SQLITE_CORRUPT, SQLITE_NOTADB].contains(code & 0xFF) }
 }
 
 /// A value bindable to a SQLite statement.

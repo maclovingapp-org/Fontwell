@@ -10,6 +10,13 @@ final class FileSystemWatcher: @unchecked Sendable {
         var mustRescanSubtree: Bool
     }
 
+    /// What the stream holds instead of the watcher itself: an event already on its way when the
+    /// watcher is released then finds nothing, rather than freed memory.
+    private final class Link {
+        weak var watcher: FileSystemWatcher?
+        init(_ watcher: FileSystemWatcher) { self.watcher = watcher }
+    }
+
     private var stream: FSEventStreamRef?
     private let queue = DispatchQueue(label: "app.fontwell.fswatcher")
     private let paths: [String]
@@ -30,11 +37,15 @@ final class FileSystemWatcher: @unchecked Sendable {
 
     func start() {
         guard stream == nil, !paths.isEmpty else { return }
-        var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
+        let link = Link(self)
+        var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(link).toOpaque(), retain: { info in
+            info.map { UnsafeRawPointer(Unmanaged<AnyObject>.fromOpaque($0).retain().toOpaque()) }
+        }, release: { info in
+            if let info { Unmanaged<AnyObject>.fromOpaque(info).release() }
+        }, copyDescription: nil)
         let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagWatchRoot | kFSEventStreamCreateFlagNoDefer)
         let callback: FSEventStreamCallback = { _, info, count, eventPaths, eventFlags, _ in
-            guard let info else { return }
-            let watcher = Unmanaged<FileSystemWatcher>.fromOpaque(info).takeUnretainedValue()
+            guard let info, let watcher = Unmanaged<Link>.fromOpaque(info).takeUnretainedValue().watcher else { return }
             guard let array = unsafeBitCast(eventPaths, to: NSArray.self) as? [String] else { return }
             var changes: [Change] = []
             for index in 0..<count {
@@ -44,7 +55,9 @@ final class FileSystemWatcher: @unchecked Sendable {
             }
             watcher.enqueue(changes)
         }
-        guard let created = FSEventStreamCreate(kCFAllocatorDefault, callback, &context, paths as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), latency, flags) else { return }
+        guard let created = withExtendedLifetime(link, {
+            FSEventStreamCreate(kCFAllocatorDefault, callback, &context, paths as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), latency, flags)
+        }) else { return }
         stream = created
         FSEventStreamSetDispatchQueue(created, queue)
         FSEventStreamStart(created)

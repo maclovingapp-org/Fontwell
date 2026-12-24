@@ -28,6 +28,9 @@ enum DocumentParseError: LocalizedError {
 enum DocumentFontParser {
     static let supportedExtensions: Set<String> = ["rtf", "rtfd", "docx", "pptx", "xlsx", "sketch", "idml", "pdf", "svg", "html", "htm", "css"]
     static let maxDocumentSize = 400 * 1024 * 1024
+    /// The most a zipped document may unpack to in total. Each entry has its own limit too, but a
+    /// small file can hold thousands of them.
+    static let maxExpandedSize = 512 * 1024 * 1024
 
     static func fonts(in url: URL) throws -> [DocumentFontReference] {
         let ext = url.pathExtension.lowercased()
@@ -98,7 +101,7 @@ enum DocumentFontParser {
 
     // MARK: Office Open XML
 
-    static func officeOpenXML(_ zip: ZipReader, kind: String) throws -> [DocumentFontReference] {
+    static func officeOpenXML(_ zip: ZipReader, kind: String, budget: Int = maxExpandedSize) throws -> [DocumentFontReference] {
         var families = Set<String>()
         let candidates = zip.entries.filter { entry in
             let name = entry.name
@@ -108,7 +111,10 @@ enum DocumentFontParser {
             default: return name == "xl/styles.xml" || name.hasPrefix("xl/theme/")
             }
         }
+        var remaining = budget
         for entry in candidates.prefix(2_000) {
+            remaining -= max(entry.uncompressedSize, entry.compressedSize)
+            guard remaining >= 0 else { throw DocumentParseError.tooLarge }
             guard let data = try? zip.extract(entry) else { continue }
             let xml = String(decoding: data, as: UTF8.self)
             for attribute in ["w:ascii=\"", "w:hAnsi=\"", "w:name=\"", "typeface=\"", "<name val=\""] {
@@ -127,11 +133,16 @@ enum DocumentFontParser {
 
     // MARK: Sketch
 
-    static func sketch(_ zip: ZipReader) throws -> [DocumentFontReference] {
+    static func sketch(_ zip: ZipReader, budget: Int = maxExpandedSize) throws -> [DocumentFontReference] {
         var names = Set<String>()
+        var remaining = budget
         for entry in zip.entries where entry.name.hasPrefix("pages/") && entry.name.hasSuffix(".json") {
-            guard let data = try? zip.extract(entry) else { continue }
-            collectSketchFontNames(in: try? JSONSerialization.jsonObject(with: data), into: &names)
+            remaining -= max(entry.uncompressedSize, entry.compressedSize)
+            guard remaining >= 0 else { throw DocumentParseError.tooLarge }
+            autoreleasepool {
+                guard let data = try? zip.extract(entry) else { return }
+                collectSketchFontNames(in: try? JSONSerialization.jsonObject(with: data), into: &names)
+            }
         }
         return names.sorted().map { DocumentFontReference(postScriptName: $0, familyName: nil) }
     }

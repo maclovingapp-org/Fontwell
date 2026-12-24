@@ -8,6 +8,7 @@ enum LibraryError: LocalizedError {
     case cancelled
     case integrityCheckFailed(String)
     case unknownLibrary
+    case outsideLibrary(String)
 
     var errorDescription: String? {
         switch self {
@@ -18,6 +19,7 @@ enum LibraryError: LocalizedError {
         case .cancelled: String(localized: "The import was cancelled. Nothing was added to the library.")
         case .integrityCheckFailed(let name): String(localized: "“\(name)” changed while it was being copied. It was not added.")
         case .unknownLibrary: String(localized: "The library is no longer open.")
+        case .outsideLibrary(let name): String(localized: "The record for “\(name)” points outside the library. Fontwell didn't touch the file.")
         }
     }
 }
@@ -122,8 +124,11 @@ actor LibraryService {
         let writable = fileManager.isWritableFile(atPath: url.path) && fileManager.isWritableFile(atPath: url.appendingPathComponent(LibraryFormat.fontRecordsDirectory).path)
 
         var conflicts: [LibraryConflict] = []
-        let fonts: [LibraryFontRecord] = loadRecords(in: url.appendingPathComponent(LibraryFormat.fontRecordsDirectory), kind: .font, conflicts: &conflicts)
+        let allFonts: [LibraryFontRecord] = loadRecords(in: url.appendingPathComponent(LibraryFormat.fontRecordsDirectory), kind: .font, conflicts: &conflicts)
         let sets: [FontSet] = loadRecords(in: url.appendingPathComponent(LibraryFormat.setRecordsDirectory), kind: .set, conflicts: &conflicts)
+
+        let fonts = allFonts.filter { LibraryFormat.isSafeRelativePath($0.relativePath) }
+        if fonts.count != allFonts.count { Log.library.error("Ignored \(allFonts.count - fonts.count) records that point outside the library") }
 
         var missing: [UUID] = []
         var referenced = Set<String>()
@@ -289,6 +294,17 @@ actor LibraryService {
         return library
     }
 
+    /// The file a record points to, or an error if that is outside the library (through `..` or a
+    /// symbolic link to another folder).
+    private func binaryURL(_ record: LibraryFontRecord, in library: LibraryContents) throws -> URL {
+        let url = library.url.appendingPathComponent(record.relativePath)
+        guard LibraryFormat.isSafeRelativePath(record.relativePath),
+              (url.deletingLastPathComponent().canonicalFileURL.path + "/").hasPrefix(library.url.canonicalFileURL.path + "/") else {
+            throw LibraryError.outsideLibrary(record.originalFileName)
+        }
+        return url
+    }
+
     private func recordURL(_ id: UUID, in library: LibraryContents) -> URL {
         library.url.appendingPathComponent(LibraryFormat.fontRecordsDirectory).appendingPathComponent("\(id.uuidString).json")
     }
@@ -298,7 +314,9 @@ actor LibraryService {
     /// Copies accepted candidates into the library. Binaries are first copied to a hidden staging
     /// folder and verified; only then are they moved into place and their records written. If the
     /// task is cancelled or a step fails, everything written by this transaction is rolled back.
-    func importFiles(_ planned: [PlannedImport], into libraryID: UUID, options: ImportOptions, progress: (@Sendable (Int, Int) -> Void)? = nil) async throws -> LibraryImportResult {
+    /// `existingTags` holds the tags the user already gave these fonts, by file hash. The library's
+    /// records decide its fonts' tags from here on, so they have to start with them.
+    func importFiles(_ planned: [PlannedImport], into libraryID: UUID, options: ImportOptions, existingTags: [String: [String]] = [:], progress: (@Sendable (Int, Int) -> Void)? = nil) async throws -> LibraryImportResult {
         var library = try writable(libraryID)
         let accepted = planned.filter { $0.disposition.isAccepted }
         var result = LibraryImportResult(planned: planned)
@@ -335,6 +353,8 @@ actor LibraryService {
                 let destination = uniqueURL(folder.appendingPathComponent(sanitize(item.candidate.sourceURL.lastPathComponent)))
                 try coordinateWrite(destination) { target in try fileManager.moveItem(at: stagedURL, to: target) }
                 committedBinaries.append(destination)
+                var tags = Set(existingTags[item.candidate.sha256 ?? ""] ?? [])
+                if case .replace(let oldID, _) = item.disposition, let old = library.fonts.first(where: { $0.id == oldID }) { tags.formUnion(old.tags) }
                 let record = LibraryFontRecord(
                     id: id,
                     relativePath: relativePath(of: destination, in: library.url),
@@ -345,7 +365,7 @@ actor LibraryService {
                     addedAt: Date(),
                     addedBy: LibraryFormat.deviceName,
                     faces: item.candidate.faces,
-                    tags: [],
+                    tags: tags.sorted(),
                     modifiedAt: Date(),
                     modifiedBy: LibraryFormat.deviceName
                 )
@@ -421,7 +441,20 @@ actor LibraryService {
         let invalid = CharacterSet(charactersIn: "/:\\\u{0}").union(.controlCharacters)
         let cleaned = name.components(separatedBy: invalid).joined(separator: "-").trimmingCharacters(in: .whitespaces)
         let trimmed = cleaned.hasPrefix(".") ? "_" + cleaned.dropFirst() : cleaned
-        return trimmed.isEmpty ? "Untitled" : String(trimmed.prefix(120))
+        return trimmed.isEmpty ? "Untitled" : Self.shortened(trimmed)
+    }
+
+    /// Shortens a name to what a file system accepts (255 bytes, less room for a number), keeping
+    /// the extension: without it the font would never be found again.
+    static func shortened(_ name: String, maxBytes: Int = 200) -> String {
+        guard name.utf8.count > maxBytes else { return name }
+        var ext = (name as NSString).pathExtension
+        if ext.utf8.count > 16 { ext = "" }
+        var base = ext.isEmpty ? name : (name as NSString).deletingPathExtension
+        let limit = maxBytes - (ext.isEmpty ? 0 : ext.utf8.count + 1)
+        while base.utf8.count > limit { base.removeLast() }
+        base = base.trimmingCharacters(in: .whitespaces)
+        return ext.isEmpty ? base : "\(base).\(ext)"
     }
 
     private func uniqueURL(_ url: URL) -> URL {
@@ -452,14 +485,20 @@ actor LibraryService {
     }
 
     private func moveRecordToTrash(_ record: LibraryFontRecord, in library: LibraryContents) throws -> URL {
+        let binary = try binaryURL(record, in: library)
         let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
         let folder = library.url.appendingPathComponent(LibraryFormat.trashDirectory).appendingPathComponent("\(stamp)-\(record.id.uuidString)", isDirectory: true)
         try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
-        let binary = library.url.appendingPathComponent(record.relativePath)
-        if fileManager.fileExists(atPath: binary.path) {
-            try coordinateWrite(binary) { target in try fileManager.moveItem(at: target, to: folder.appendingPathComponent(binary.lastPathComponent)) }
+        // The record goes first: a font in the trash without one couldn't be restored.
+        do {
+            try writeJSON(record, to: folder.appendingPathComponent("record.json"))
+            if fileManager.fileExists(atPath: binary.path) {
+                try coordinateWrite(binary) { target in try fileManager.moveItem(at: target, to: folder.appendingPathComponent(binary.lastPathComponent)) }
+            }
+        } catch {
+            try? fileManager.removeItem(at: folder)
+            throw error
         }
-        try writeJSON(record, to: folder.appendingPathComponent("record.json"))
         let recordFile = recordURL(record.id, in: library)
         try coordinateWrite(recordFile) { target in
             if fileManager.fileExists(atPath: target.path) { try fileManager.removeItem(at: target) }
@@ -477,7 +516,7 @@ actor LibraryService {
     }
 
     private func restore(trashFolder: URL, record: LibraryFontRecord, in library: LibraryContents) throws {
-        let destination = library.url.appendingPathComponent(record.relativePath)
+        let destination = try binaryURL(record, in: library)
         let binaryName = URL(fileURLWithPath: record.relativePath).lastPathComponent
         let trashedBinary = trashFolder.appendingPathComponent(binaryName)
         try fileManager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)

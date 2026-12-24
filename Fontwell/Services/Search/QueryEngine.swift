@@ -46,7 +46,7 @@ enum QueryEngine {
             if position % 2_048 == 0 { try Task.checkCancellation() }
             let face = catalog.faces[index]
             if !query.search.isEmpty, !matches(query.search, index: index, face: face, context: context, tagNames: tagNamesCache) { continue }
-            if !query.filters.isEmpty, !passes(query.filters, index: index, face: face, context: context) { continue }
+            if !query.filters.isEmpty, !passes(query.filters, index: index, face: face, context: context, tagNames: tagNamesCache) { continue }
             matched.append(index)
         }
         try Task.checkCancellation()
@@ -136,6 +136,7 @@ enum QueryEngine {
         private var setIndexBuilt = false
         private var setNamesByPS: [String: [String]] = [:]
         private var setMembers: [UUID: Set<Int>] = [:]
+        private var tagDescendants: [UUID: Set<UUID>] = [:]
         init(org: OrganizationSnapshot) { self.org = org }
 
         func setMemberIndexes(_ id: UUID, catalog: CatalogSnapshot) -> Set<Int> {
@@ -143,6 +144,13 @@ enum QueryEngine {
             let resolved = Set(catalog.resolve(org.descendants(ofSet: id).flatMap(\.members)))
             setMembers[id] = resolved
             return resolved
+        }
+
+        func descendants(ofTag id: UUID) -> Set<UUID> {
+            if let cached = tagDescendants[id] { return cached }
+            let result = org.descendants(ofTag: id)
+            tagDescendants[id] = result
+            return result
         }
 
         func tagText(for key: FaceKey) -> String {
@@ -194,7 +202,7 @@ enum QueryEngine {
 
     // MARK: Quick filters
 
-    static func passes(_ filters: QuickFilters, index: Int, face: FontFace, context: QueryContext) -> Bool {
+    static func passes(_ filters: QuickFilters, index: Int, face: FontFace, context: QueryContext, tagNames: TagNameCache) -> Bool {
         let org = context.organization
         if !filters.activation.isEmpty, !filters.activation.contains(context.activation.state(for: face)) { return false }
         if !filters.categories.isEmpty, !filters.categories.contains(org.category(for: face)) { return false }
@@ -203,8 +211,7 @@ enum QueryEngine {
         if !filters.scripts.isEmpty, filters.scripts.isDisjoint(with: face.scripts) { return false }
         if !filters.tagIDs.isEmpty {
             let assigned = org.tagAssignments[face.metadataKey] ?? []
-            let wanted = filters.tagIDs.reduce(into: Set<UUID>()) { $0.formUnion(org.descendants(ofTag: $1)) }
-            if assigned.isDisjoint(with: wanted) { return false }
+            if filters.tagIDs.allSatisfy({ assigned.isDisjoint(with: tagNames.descendants(ofTag: $0)) }) { return false }
         }
         if let range = filters.weightRange, !range.contains(Double(face.weightClass)) { return false }
         if let range = filters.widthRange, !range.contains(Double(face.widthClass)) { return false }
@@ -286,7 +293,7 @@ enum QueryEngine {
         case .script: return choice(face.scripts.contains(rule.value))
         case .tag:
             guard let id = UUID(uuidString: rule.value) else { return rule.op == .isNot }
-            return choice(!(org.tagAssignments[key] ?? []).isDisjoint(with: org.descendants(ofTag: id)))
+            return choice(!(org.tagAssignments[key] ?? []).isDisjoint(with: tagNames.descendants(ofTag: id)))
         case .set:
             guard let id = UUID(uuidString: rule.value) else { return rule.op == .isNot }
             return choice(tagNames.setMemberIndexes(id, catalog: context.catalog).contains(index))
@@ -364,6 +371,11 @@ enum QueryEngine {
     static func sortFamilies(_ families: inout [(family: FontFamily, members: [Int])], context: QueryContext, sort: SortDescriptor) {
         let catalog = context.catalog
         let org = context.organization
+        // Which sets hold each PostScript name, looked up once instead of searching every set per family.
+        var setsByName: [String: Set<UUID>] = [:]
+        if sort.key == .sets {
+            for set in org.sets.values { for member in set.members { setsByName[member.postScriptName, default: []].insert(set.id) } }
+        }
         func rep(_ entry: (family: FontFamily, members: [Int])) -> FontFace { catalog.face(entry.family.representativeID) ?? catalog.faces[entry.members[0]] }
         func keyString(_ entry: (family: FontFamily, members: [Int])) -> String {
             let face = rep(entry)
@@ -393,8 +405,7 @@ enum QueryEngine {
             case .dateModified: return entry.members.map { catalog.faces[$0].dateModified.timeIntervalSince1970 }.max() ?? 0
             case .dateUsed: return entry.members.compactMap { org.usage[catalog.faces[$0].metadataKey]?.lastUsed.timeIntervalSince1970 }.max() ?? 0
             case .sets:
-                let names = Set(entry.members.map { catalog.faces[$0].postScriptName })
-                return Double(org.sets.values.filter { $0.members.contains { names.contains($0.postScriptName) } }.count)
+                return Double(entry.members.reduce(into: Set<UUID>()) { $0.formUnion(setsByName[catalog.faces[$1].postScriptName] ?? []) }.count)
             case .activation:
                 let rank: (ActivationState) -> Double = { state in
                     switch state {

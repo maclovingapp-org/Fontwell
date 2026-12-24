@@ -25,6 +25,13 @@ enum LibraryFormat {
     static let setRecordsDirectory = "Records/Sets"
     static let trashDirectory = "Trash"
 
+    /// Whether a record's path stays inside its library. Records arrive through shared folders, so
+    /// a path such as `../../Documents/x` must never reach a move or delete.
+    static func isSafeRelativePath(_ path: String) -> Bool {
+        let components = path.split(separator: "/", omittingEmptySubsequences: false)
+        return !components.isEmpty && !path.contains("\0") && !components.contains { $0.isEmpty || $0 == "." || $0 == ".." }
+    }
+
     static var deviceName: String { Host.current().localizedName ?? ProcessInfo.processInfo.hostName }
 }
 

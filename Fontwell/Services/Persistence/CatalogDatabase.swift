@@ -17,6 +17,41 @@ actor CatalogDatabase {
         try Self.migrate(connection)
     }
 
+    /// A database that lives only in memory, for a session in which the real one can't be opened.
+    init(inMemory: Void) throws {
+        url = URL(fileURLWithPath: "/dev/null")
+        connection = try SQLiteConnection(path: ":memory:")
+        try Self.migrate(connection)
+    }
+
+    enum OpenProblem: Sendable, Equatable {
+        /// The file was damaged: it was set aside and a new one started.
+        case replacedDamaged(URL)
+        /// The file couldn't be opened for another reason (disk full, locked, no access). It was
+        /// left alone and this session's changes stay in memory.
+        case temporary(String)
+    }
+
+    /// Opens the database. The file holds tags, favorites and App Sets as well as the index, so it
+    /// is only replaced when SQLite says it is damaged, never because of a passing problem.
+    static func open(at url: URL) -> (database: CatalogDatabase, problem: OpenProblem?) {
+        do {
+            return (try CatalogDatabase(url: url), nil)
+        } catch {
+            Log.persistence.error("Catalog database unavailable: \(String(describing: error), privacy: .public)")
+            if let error = error as? SQLiteError, error.isDamage {
+                let damaged = url.appendingPathExtension("damaged-\(Int(Date().timeIntervalSince1970))")
+                // The write-ahead log belongs to the damaged file; left behind, SQLite would replay it into the new one.
+                for suffix in ["", "-wal", "-shm"] {
+                    try? FileManager.default.moveItem(atPath: url.path + suffix, toPath: damaged.path + suffix)
+                }
+                if let fresh = try? CatalogDatabase(url: url) { return (fresh, .replacedDamaged(damaged)) }
+            }
+            // An empty in-memory database needs neither disk space nor file access.
+            return (try! CatalogDatabase(inMemory: ()), .temporary(String(describing: error)))
+        }
+    }
+
     /// Ordered migrations. Never edit an existing step; append a new one.
     static let migrations: [(version: Int, sql: String)] = [
         (1, """
@@ -299,7 +334,12 @@ actor CatalogDatabase {
     }
 
     func saveTag(_ tag: Tag) throws {
-        try connection.run("INSERT OR REPLACE INTO tags (id, name, parent_id, sort, color) VALUES (?, ?, ?, ?, ?)", [tag.id, tag.name, tag.parentID, tag.sortIndex, tag.colorName])
+        // Not INSERT OR REPLACE: replacing deletes the old row first, and that cascades to every
+        // assignment of the tag.
+        try connection.run("""
+        INSERT INTO tags (id, name, parent_id, sort, color) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET name = excluded.name, parent_id = excluded.parent_id, sort = excluded.sort, color = excluded.color
+        """, [tag.id, tag.name, tag.parentID, tag.sortIndex, tag.colorName])
     }
 
     func deleteTag(_ id: UUID) throws {

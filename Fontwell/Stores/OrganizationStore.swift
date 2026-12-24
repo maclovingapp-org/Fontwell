@@ -201,16 +201,21 @@ final class OrganizationStore {
     }
 
     /// Replaces tags for a face from a library record (library is authoritative for its fonts).
-    func applyLibraryTags(_ paths: [String], to key: FaceKey) {
-        let ids = Set(paths.compactMap { ensureTag(path: $0)?.id })
+    /// A read-only library can't store the user's own tags, so those are kept next to its tags.
+    func applyLibraryTags(_ paths: [String], to key: FaceKey, keepingLocal: Bool = false) {
+        var ids = Set(paths.compactMap { ensureTag(path: $0)?.id })
+        if keepingLocal { ids.formUnion(tagAssignments[key] ?? []) }
         guard tagAssignments[key] ?? [] != ids else { return }
         tagAssignments[key] = ids
         Task { try? await database.setTagAssignments(ids, for: key) }
     }
 
+    func tagPaths(for key: FaceKey) -> [String] {
+        (tagAssignments[key] ?? []).map(tagPath).sorted()
+    }
+
     private func syncLibraryTags(_ key: FaceKey) {
-        let paths = (tagAssignments[key] ?? []).map(tagPath).sorted()
-        onLibraryTagChange?(key, paths)
+        onLibraryTagChange?(key, tagPaths(for: key))
     }
 
     // MARK: Favorites

@@ -72,6 +72,9 @@ final class GoogleFontsStore {
             let url = try await service.previewFont(for: family, native: googleFamily.previewScript)
             previewFiles[family] = url
             return url
+        } catch NetworkError.offline {
+            // Not the font's fault: try again the next time its card appears.
+            return nil
         } catch {
             failedPreviews.insert(family)
             return nil

@@ -120,9 +120,7 @@ final class ActivationStore {
         var all = faces
         if entireFamily, let catalog = model?.catalog {
             var seen = Set(faces.map(\.id))
-            for face in faces {
-                for member in catalog.familyMembers(of: face) where seen.insert(member.id).inserted { all.append(member) }
-            }
+            for member in catalog.familyMembers(of: faces) where seen.insert(member.id).inserted { all.append(member) }
         }
         var byPath: [String: ActivationTarget] = [:]
         var order: [String] = []
